@@ -1,0 +1,6 @@
+@AcceleratedBanking.Api_HostAddress = http://localhost:5058
+
+GET {{AcceleratedBanking.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

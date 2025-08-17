@@ -1,0 +1,19 @@
+version: '3.8'
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: accelerated-banking-app-backend
+    ports:
+      - "8080:80"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: accelerated-banking-app-frontend
+    ports:
+      - "80:80"
+    environment:
+      - ANGULAR_CONFIG=production

@@ -1,0 +1,49 @@
+# .NET build artifacts
+bin/
+obj/
+*.user
+*.suo
+*.vs/
+*.db
+*.DS_Store
+
+# Entity Framework migrations snapshots
+Migrations/
+
+# Logs
+*.log
+
+# Visual Studio Code
+.vscode/
+
+# Mac system files
+.DS_Store
+
+# Angular build artifacts
+dist/
+node_modules/
+frontend/.angular/
+frontend/.env
+
+# npm logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment files
+*.env
+
+# Docker
+**/.docker/
+**/docker-compose.override.yml
+
+# Coverage reports
+coverage/
+TestResults/
+
+# IDE settings
+.idea/
+*.iml
+
+# Others
+Thumbs.db
