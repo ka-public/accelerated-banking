@@ -40,13 +40,18 @@ public class SimulationService(IMortgageCalculatorService mortgage, IOverdraftCa
         decimal overdraftBal = -req.OverdraftInitialAdvance;
 
         decimal totalMortInterest = 0m, totalOdInterest = 0m, monthInterestBucket = 0m;
+        decimal maxOverdraftBalance = overdraftBal; // track most negative OD
         DateOnly date = req.StartDate;
         int monthsSimulated = 0;
-        DateOnly monthStart = new DateOnly(date.Year, date.Month, 1);
+        DateOnly monthStart = new(date.Year, date.Month, 1);
 
         while (monthsSimulated < req.MaxMonths && mortgagePrincipal > 0)
         {
             int daysInMonth = DateTime.DaysInMonth(date.Year, date.Month);
+
+            // monthly accumulators (used only when MonthlySummaryOnly == true)
+            decimal m_income = 0m, m_expense = 0m, m_mortPmt = 0m, m_sweep = 0m;
+            decimal odInterestAtMonthStart = totalOdInterest;
 
             for (int day = date.Day; day <= daysInMonth; day++)
             {
@@ -59,7 +64,41 @@ public class SimulationService(IMortgageCalculatorService mortgage, IOverdraftCa
                     ref totalMortInterest, ref totalOdInterest
                 );
 
-                schedule.Add(dailyResult);
+                maxOverdraftBalance = Math.Min(maxOverdraftBalance, overdraftBal);
+
+                if (req.MonthlySummaryOnly)
+                {
+                    // accumulate monthly aggregates
+                    m_income += dailyResult.IncomeApplied;
+                    m_expense += dailyResult.ExpenseApplied;
+                    m_mortPmt += dailyResult.MortgagePayment;
+                    m_sweep += dailyResult.ExtraSweepToMortgage;
+                }
+                else
+                {
+                    // original daily behavior
+                    schedule.Add(dailyResult);
+                }
+            }
+
+            if (req.MonthlySummaryOnly)
+            {
+                // end-of-month snapshot values
+                decimal monthMortInterest = monthInterestBucket; // bucket holds current month's interest
+                decimal monthOdInterest = totalOdInterest - odInterestAtMonthStart; // delta this month
+
+                var monthEntry = new LoanScheduleEntry(
+                    new DateOnly(date.Year, date.Month, 1),
+                    Math.Round(mortgagePrincipal, 2),
+                    Math.Round(monthMortInterest, 2),
+                    Math.Round(overdraftBal, 2),
+                    Math.Round(monthOdInterest, 2),
+                    Math.Round(m_mortPmt, 2),
+                    Math.Round(m_sweep, 2),
+                    Math.Round(m_income, 2),
+                    Math.Round(m_expense, 2)
+                );
+                schedule.Add(monthEntry);
             }
 
             monthsSimulated++;
@@ -67,7 +106,66 @@ public class SimulationService(IMortgageCalculatorService mortgage, IOverdraftCa
             date = monthStart;
         }
 
-        return BuildResult(req, mortgagePrincipal, monthsSimulated, totalMortInterest, totalOdInterest, schedule);
+        // --- Baseline comparison (no overdraft strategy) ---
+        var (baselineMonths, baselineInterest) =
+            RunBaselineExact(mortgage.Principal, req.MortgageAprPercent, monthlyPmt, req.MaxMonths);
+
+        // Build final result (+ insights)
+        return new SimulationResultDto
+        {
+            StartingMortgagePrincipal = req.MortgagePrincipal,
+            FinalMortgagePrincipal = Math.Round(mortgagePrincipal, 2),
+            MonthsSimulated = monthsSimulated,
+            TotalMortgageInterestPaid = Math.Round(totalMortInterest, 2),
+            TotalOverdraftInterestPaid = Math.Round(totalOdInterest, 2),
+            DailySchedule = schedule, // daily or monthly, based on flag
+
+            BaselineMonths = baselineMonths,
+            BaselineInterestPaid = Math.Round(baselineInterest, 2),
+            MonthsSaved = Math.Max(0, baselineMonths - monthsSimulated),
+            InterestSaved = Math.Round(baselineInterest - totalMortInterest, 2),
+            NetBenefit = Math.Round((baselineInterest - totalMortInterest) - Math.Abs(totalOdInterest), 2),
+            MaxOverdraftBalance = Math.Round(maxOverdraftBalance, 2)
+        };
+    }
+
+    /// <summary>
+    /// Exact amortization baseline (uses monthly rate)
+    /// </summary>
+    /// <param name="principal"></param>
+    /// <param name="aprPercent"></param>
+    /// <param name="monthlyPayment"></param>
+    /// <param name="maxMonths"></param>
+    /// <returns></returns>
+    private static (int months, decimal totalInterest) RunBaselineExact(
+        decimal principal, double aprPercent, decimal monthlyPayment, int maxMonths)
+    {
+        double monthlyRate = aprPercent / 100.0 / 12.0;
+        decimal p = principal;
+        decimal totalInterest = 0m;
+        int months = 0;
+
+        while (months < maxMonths && p > 0)
+        {
+            decimal interest = p * (decimal)monthlyRate;
+
+            // If final month: pay exactly what's left
+            if (monthlyPayment >= p + interest)
+            {
+                totalInterest += interest;
+                p = 0;
+                months++;
+                break;
+            }
+
+            totalInterest += interest;
+            decimal principalReduction = monthlyPayment - interest;
+            p -= principalReduction;
+
+            months++;
+        }
+
+        return (months, totalInterest);
     }
 
     /// <summary>
@@ -250,34 +348,5 @@ public class SimulationService(IMortgageCalculatorService mortgage, IOverdraftCa
             mortgagePrincipal = 0;
         }
         return (mortgagePrincipal, overdraftBal, sweep);
-    }
-
-    /// <summary>
-    /// Builds the final simulation result DTO from the simulation data.
-    /// </summary>
-    /// <param name="req"></param>
-    /// <param name="mortgagePrincipal"></param>
-    /// <param name="monthsSimulated"></param>
-    /// <param name="totalMortInterest"></param>
-    /// <param name="totalOdInterest"></param>
-    /// <param name="schedule"></param>
-    /// <returns></returns>
-    private static SimulationResultDto BuildResult(
-        SimulationRequestDto req,
-        decimal mortgagePrincipal,
-        int monthsSimulated,
-        decimal totalMortInterest,
-        decimal totalOdInterest,
-        List<LoanScheduleEntry> schedule)
-    {
-        return new SimulationResultDto
-        {
-            StartingMortgagePrincipal = req.MortgagePrincipal,
-            FinalMortgagePrincipal = Math.Round(mortgagePrincipal, 2),
-            MonthsSimulated = monthsSimulated,
-            TotalMortgageInterestPaid = Math.Round(totalMortInterest, 2),
-            TotalOverdraftInterestPaid = Math.Round(totalOdInterest, 2),
-            DailySchedule = schedule
-        };
     }
 }

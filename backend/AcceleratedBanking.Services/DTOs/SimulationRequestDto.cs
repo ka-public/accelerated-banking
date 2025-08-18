@@ -70,4 +70,9 @@ public class SimulationRequestDto
     /// Gets or sets the maximum number of months to run the simulation.
     /// </summary>
     public int MaxMonths { get; set; } = 360; // stop when principal <= 0 or this cap reached
+
+    /// <summary>
+    /// If true, backend returns monthly summary instead of daily schedule.
+    /// </summary>
+    public bool MonthlySummaryOnly { get; set; } = false;
 }
